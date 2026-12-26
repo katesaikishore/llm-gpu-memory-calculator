@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM GPU memory calculator</title>
+<meta name="description" content="How much GPU memory a language model needs to run or fine-tune, and which GPUs hold it.">
+<style>
+  :root { color-scheme: light dark; --bg: #f3f2ec; --card: #fbfaf6; --ink: #121417; --sub: #5c626b; --rule: #d6d3c8; --field: #8e8a80; --accent: #1f6b4a; --on: #fff }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121417; --card: #1b1e22; --ink: #f0eee7; --sub: #a5abb3; --rule: #33373d; --field: #7a8089; --accent: #86d3a8; --on: #121417 } }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px 48px }
+  h1 { margin: 0 0 8px; font-size: clamp(26px, 5vw, 40px); line-height: 1.1 }
+  p { margin: 0 }
+  .hint { color: var(--sub); font-size: 14px }
+  .card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 32px; margin: 24px 0; padding: clamp(16px, 4vw, 32px); background: var(--card); border: 1px solid var(--rule) }
+  .card > * { min-width: 0 }
+  label { display: block; margin-bottom: 6px; font-weight: 600 }
+  input, select { width: 100%; height: 44px; padding: 0 12px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--field); border-radius: 2px }
+  .field + .field { margin-top: 24px }
+  .field .hint { margin-top: 6px }
+  .sizes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px }
+  .sizes button { min-width: 48px; height: 44px; font: inherit; color: inherit; background: none; border: 1px solid var(--field); border-radius: 2px; cursor: pointer }
+  .sizes button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink) }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+  .need { font-size: 52px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums }
+  table { width: 100%; margin-top: 20px; border-collapse: collapse; font-variant-numeric: tabular-nums }
+  caption { text-align: left; font-weight: 600; padding-bottom: 6px }
+  th, td { padding: 7px 0; border-top: 1px solid var(--rule); text-align: left; font-weight: 400 }
+  thead th { color: var(--sub); font-size: 14px }
+  th:not(:first-child), td { padding-left: 12px; text-align: right; white-space: nowrap }
+  a { color: var(--accent) }
+</style>
+</head>
+<body>
+<main>
+  <h1>LLM GPU memory calculator</h1>
+  <p>Enter a model size to see the memory it needs and the GPUs that hold it.</p>
+  <div class="card">
+    <form id="form">
+      <div class="field">
+        <label for="size">Model size, in billions of parameters</label>
+        <input id="size" type="number" inputmode="decimal" min="0.5" max="700" step="any" value="8" aria-describedby="size-hint">
+        <p class="hint" id="size-hint">Usually in the name: an “8B” model has 8 billion. For mixture-of-experts models, enter the total.</p>
+        <div class="sizes" id="sizes" role="group" aria-label="Common sizes"></div>
+      </div>
+      <div class="field">
+        <label for="use">What you want to do</label>
+        <select id="use" aria-describedby="why"></select>
+        <p class="hint" id="why"></p>
+      </div>
+    </form>
+    <section aria-label="Result">
+      <div aria-live="polite">
+        <p class="hint">GPU memory needed</p>
+        <p class="need" id="need"></p>
+        <p class="hint" id="formula"></p>
+      </div>
+      <table>
+        <caption>GPUs needed</caption>
+        <thead><tr><th scope="col">GPU</th><th scope="col">Memory</th><th scope="col">Needed</th></tr></thead>
+        <tbody id="gpus"></tbody>
+      </table>
+    </section>
+  </div>
+  <p class="hint">Estimates for planning, for short to medium prompts and small batches. Long prompts, large batches and many users at once need more. Using several GPUs means splitting the model across them.</p>
+  <p class="hint" style="margin-top:12px">Made by <a href="https://qbrin.cloud/gpu-memory-calculator" rel="nofollow noopener" target="_blank">Qbrin Cloud</a>, which rents GPUs. MIT license.</p>
+</main>
+<script type="module">
+  import { GPUS, MAX_B, MIN_B, USES, formula, gpusNeeded, memoryGb, useInfo } from "./calc.js";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, text, attrs = {}) => Object.assign(document.createElement(tag), { textContent: text }, attrs);
+
+  for (const group of ["Fine-tune", "Run"]) {
+    const og = el("optgroup", "", { label: group });
+    og.append(...USES.filter((u) => u.group === group).map((u) => el("option", u.name, { value: u.id })));
+    $("use").append(og);
+  }
+  for (const b of [3, 8, 14, 32, 70]) {
+    const button = el("button", `${b}B`, { type: "button", value: b });
+    button.addEventListener("click", () => { $("size").value = b; render(true); });
+    $("sizes").append(button);
+  }
+
+  function render(save) {
+    const b = $("size").value === "" ? NaN : Number($("size").value);
+    const use = $("use").value;
+    const ok = b >= MIN_B && b <= MAX_B;
+    const need = ok ? memoryGb(b, use) : null;
+    $("why").textContent = useInfo(use).why;
+    $("need").textContent = ok ? `${need.toLocaleString("en-US")} GB` : "—";
+    $("formula").textContent = ok ? `About ${formula(use)}, with B = ${b}` : `Enter a size from ${MIN_B} to ${MAX_B}.`;
+    for (const button of $("sizes").children) button.setAttribute("aria-pressed", String(Number(button.value) === b));
+    $("gpus").replaceChildren(...GPUS.map((g) => {
+      const n = ok ? gpusNeeded(need, g.memGb) : undefined;
+      const row = el("tr", "");
+      row.append(el("th", g.name, { scope: "row" }), el("td", `${g.memGb} GB`), el("td", n === undefined ? "—" : n === null ? "Over 8" : `${n}×`));
+      return row;
+    }));
+    if (save && ok) history.replaceState(null, "", `?b=${b}&use=${use}`);
+  }
+
+  const q = new URLSearchParams(location.search);
+  if (q.get("b")) $("size").value = q.get("b");
+  if (USES.some((u) => u.id === q.get("use"))) $("use").value = q.get("use");
+  $("form").addEventListener("submit", (e) => e.preventDefault());
+  $("form").addEventListener("input", () => render(true));
+  render(false);
+</script>
+</body>
+</html>

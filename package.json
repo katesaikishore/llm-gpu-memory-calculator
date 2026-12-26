@@ -1,0 +1,12 @@
+{
+  "name": "llm-gpu-memory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "How much GPU memory a language model needs to run or fine-tune",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./calc.js",
+  "bin": { "llm-gpu-memory": "./cli.js" },
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=20" }
+}
